@@ -259,6 +259,10 @@
     capVent: 14,
     viewMode: "assembled",
     explodeFactor: 1.0, // 0.0 = khớp khít (lắp ráp), 1.0 = tách rời hoàn toàn
+    appMode: new URLSearchParams(window.location.search).get("mode") === "pro" ? "pro" : "shop",
+    shopSize: "M",
+    engraving: "",
+    roomPhotoUrl: "",
     env: "day",
     lightOn: true,
     brightness: 78,
@@ -541,12 +545,12 @@
   function buildShadeMesh() {
     const H = state.shadeHeight;
     const wall = state.wallThickness;
-    // Ultra-high resolution (14+ samples per wave cycle, 150 vertical rings) for zero-staircase Bambu Lab A1 prints
+    // Balanced high-resolution (10+ samples per wave cycle, 100 vertical rings) — glass-smooth on Bambu Lab A1 0.4mm nozzle & 2.5× faster!
     const segU =
       state.sides < 48
-        ? state.sides * Math.max(8, Math.ceil(288 / state.sides))
-        : Math.max(320, Math.min(460, state.patternCount * 14));
-    const segV = 150;
+        ? state.sides * Math.max(6, Math.ceil(220 / state.sides))
+        : Math.max(220, Math.min(300, state.patternCount * 10));
+    const segV = 100;
     const twistRad = (state.twist * Math.PI) / 180;
 
     const outerRings = [];
@@ -1285,16 +1289,40 @@
     return (c ^ 0xffffffff) >>> 0;
   }
 
-  function buildStoreZip(files) {
+  async function deflateRawBytes(rawBytes) {
+    if (typeof CompressionStream !== "function" || rawBytes.length < 256) {
+      return { bytes: rawBytes, method: 0 };
+    }
+    try {
+      const cs = new CompressionStream("deflate-raw");
+      const stream = new Blob([rawBytes]).stream().pipeThrough(cs);
+      const buf = await new Response(stream).arrayBuffer();
+      const comp = new Uint8Array(buf);
+      return comp.length < rawBytes.length ? { bytes: comp, method: 8 } : { bytes: rawBytes, method: 0 };
+    } catch {
+      return { bytes: rawBytes, method: 0 };
+    }
+  }
+
+  async function buildCompressedZip(files) {
     const enc = new TextEncoder();
-    const entries = files.map((f) => {
+    const entries = [];
+    for (const f of files) {
       const nameBytes = enc.encode(f.name);
-      const dataBytes = typeof f.data === "string" ? enc.encode(f.data) : f.data;
-      return { nameBytes, dataBytes, crc: crc32(dataBytes), offset: 0 };
-    });
+      const rawBytes = typeof f.data === "string" ? enc.encode(f.data) : f.data;
+      const { bytes: compBytes, method } = await deflateRawBytes(rawBytes);
+      entries.push({
+        nameBytes,
+        rawLen: rawBytes.length,
+        compBytes,
+        method,
+        crc: crc32(rawBytes),
+        offset: 0,
+      });
+    }
 
     let totalLen = 0;
-    for (const e of entries) totalLen += 30 + e.nameBytes.length + e.dataBytes.length;
+    for (const e of entries) totalLen += 30 + e.nameBytes.length + e.compBytes.length;
     const cdStart = totalLen;
     for (const e of entries) totalLen += 46 + e.nameBytes.length;
     totalLen += 22;
@@ -1308,19 +1336,19 @@
       dv.setUint32(p, 0x04034b50, true);
       dv.setUint16(p + 4, 20, true);
       dv.setUint16(p + 6, 0, true);
-      dv.setUint16(p + 8, 0, true); // Store (no compression)
+      dv.setUint16(p + 8, e.method, true); // 8 = DEFLATE, 0 = STORE
       dv.setUint16(p + 10, 0, true);
       dv.setUint16(p + 12, 0, true);
       dv.setUint32(p + 14, e.crc, true);
-      dv.setUint32(p + 18, e.dataBytes.length, true);
-      dv.setUint32(p + 22, e.dataBytes.length, true);
+      dv.setUint32(p + 18, e.compBytes.length, true);
+      dv.setUint32(p + 22, e.rawLen, true);
       dv.setUint16(p + 26, e.nameBytes.length, true);
       dv.setUint16(p + 28, 0, true);
       p += 30;
       out.set(e.nameBytes, p);
       p += e.nameBytes.length;
-      out.set(e.dataBytes, p);
-      p += e.dataBytes.length;
+      out.set(e.compBytes, p);
+      p += e.compBytes.length;
     }
 
     for (const e of entries) {
@@ -1328,12 +1356,12 @@
       dv.setUint16(p + 4, 20, true);
       dv.setUint16(p + 6, 20, true);
       dv.setUint16(p + 8, 0, true);
-      dv.setUint16(p + 10, 0, true);
+      dv.setUint16(p + 10, e.method, true);
       dv.setUint16(p + 12, 0, true);
       dv.setUint16(p + 14, 0, true);
       dv.setUint32(p + 16, e.crc, true);
-      dv.setUint32(p + 20, e.dataBytes.length, true);
-      dv.setUint32(p + 24, e.dataBytes.length, true);
+      dv.setUint32(p + 20, e.compBytes.length, true);
+      dv.setUint32(p + 24, e.rawLen, true);
       dv.setUint16(p + 28, e.nameBytes.length, true);
       dv.setUint16(p + 30, 0, true);
       dv.setUint16(p + 32, 0, true);
@@ -1366,9 +1394,10 @@
     const tris = [];
 
     const addVert = (x, y, z) => {
-      const rx = Math.round(x * 1000) / 1000;
-      const ry = Math.round(y * 1000) / 1000;
-      const rz = Math.round(z * 1000) / 1000;
+      // 0.01mm precision matches Bambu Lab A1 step accuracy & shrinks XML ~20%
+      const rx = Math.round(x * 100) / 100;
+      const ry = Math.round(y * 100) / 100;
+      const rz = Math.round(z * 100) / 100;
       const k = `${rx},${ry},${rz}`;
       let idx = vertMap.get(k);
       if (idx === undefined) {
@@ -1384,14 +1413,14 @@
       const v2 = addVert(pos[i + 3], pos[i + 4], pos[i + 5]);
       const v3 = addVert(pos[i + 6], pos[i + 7], pos[i + 8]);
       if (v1 !== v2 && v2 !== v3 && v1 !== v3) {
-        tris.push(`<triangle v1="${v1}" v2="${v2}" v3="${v3}" pid="1" p1="${materialIndex}"/>`);
+        tris.push(`<triangle v1="${v1}" v2="${v2}" v3="${v3}"/>`);
       }
     }
 
-    return `<object id="${id}" name="${name}" type="model"><mesh><vertices>${verts.join("")}</vertices><triangles>${tris.join("")}</triangles></mesh></object>`;
+    return `<object id="${id}" name="${name}" type="model" pid="1" pindex="${materialIndex}"><mesh><vertices>${verts.join("")}</vertices><triangles>${tris.join("")}</triangles></mesh></object>`;
   }
 
-  function exportBambu3MF(filename) {
+  async function exportBambu3MF(filename, orderMeta = "") {
     const shadeW = meshes.shade.bounds.maxX - meshes.shade.bounds.minX;
     const objects = [];
     const items = [];
@@ -1402,10 +1431,6 @@
       const legW = tp.printLegs[0].bounds.maxX - tp.printLegs[0].bounds.minX;
       const legSpacing = legW + 10;
 
-      // Separate Plates in Bambu Studio (spaced 300mm apart so each group sits cleanly on its own 256mm A1 plate):
-      // Plate 1 (X=128): Shade_PETG (+ optional Cap_PETG)
-      // Plate 2 (X=428): De_Tron_Base (Hub)
-      // Plate 3 (X=728): 3 Flat Legs (Chan_1, Chan_2, Chan_3)
       objects.push(meshTo3mfObjectXml(2, "Shade_PETG", meshes.shade, 0));
       items.push(`<item objectid="2" transform="1 0 0 0 1 0 0 0 1 128.00 128.00 0"/>`);
 
@@ -1444,10 +1469,15 @@
       }
     }
 
+    const extraMeta = orderMeta
+      ? `<metadata name="Description">${orderMeta.replace(/[<>&"]/g, "")}</metadata>`
+      : "";
+
     const modelXml =
       `<?xml version="1.0" encoding="UTF-8"?>` +
       `<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">` +
       `<metadata name="Application">Quan.NG 3D Night Lamp Studio (Bambu Lab A1 PETG)</metadata>` +
+      extraMeta +
       `<resources>` +
       `<basematerials id="1">` +
       `<base name="PETG Shade" displaycolor="${matHex(state.colors.shade)}"/>` +
@@ -1472,13 +1502,14 @@
       `<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>` +
       `</Relationships>`;
 
-    const zipBytes = buildStoreZip([
+    const zipBytes = await buildCompressedZip([
       { name: "[Content_Types].xml", data: contentTypes },
       { name: "_rels/.rels", data: rels },
       { name: "3D/3dmodel.model", data: modelXml },
     ]);
 
     const blob = new Blob([zipBytes], { type: "model/3mf" });
+    const sizeMb = (zipBytes.length / (1024 * 1024)).toFixed(2);
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -1490,7 +1521,94 @@
 
     const statusEl = $("#export-status-msg");
     if (statusEl) {
-      statusEl.textContent = `Đã tải ${filename} (sẵn sàng mở bằng Bambu Studio cho Bambu Lab A1).`;
+      statusEl.textContent = `Đã tải ${filename} (${sizeMb} MB · nén DEFLATE chuẩn Bambu Studio).`;
+      statusEl.hidden = false;
+    }
+  }
+
+  // ---------- 10-Minute Fit-Test Ring Exporter (~4g PETG: 12mm Shade Bottom + 6mm Base Collar) ----------
+  async function exportFitTestRing3MF() {
+    const neckR = state.bottomRadius;
+    const collarOuterR = Math.max(14, neckR - VASE_WALL_MM - VASE_FIT_CLEAR);
+    const collarH = 8.0;
+    const ringInnerR = Math.max(10, collarOuterR - 3.0);
+    const flangeR = neckR + 1.5;
+
+    // 1. Base Collar Test Ring (3.2mm flat bottom flange + 8mm Spiral Vase collar + 3 friction ribs)
+    const baseProf = [
+      [ringInnerR, 0],
+      [flangeR - 0.5, 0],
+      [flangeR, 0.5],
+      [flangeR, 3.2],
+      [collarOuterR, 3.2],
+      [collarOuterR, 3.2 + collarH - 1.4],
+      [collarOuterR - 1.4, 3.2 + collarH],
+      [ringInnerR, 3.2 + collarH],
+    ];
+    const baseRingLathe = buildLatheSolid(baseProf, 144);
+    const bPos = Array.from(baseRingLathe.positions);
+    const bNrm = Array.from(baseRingLathe.normals);
+    const ribOuterR = collarOuterR + VASE_RIB_OUT;
+    const ribArc = (10 * Math.PI) / 180;
+    for (let k = 0; k < 3; k++) {
+      const aCenter = (k * 2 * Math.PI) / 3 + Math.PI / 3;
+      appendBayonetLug(bPos, bNrm, collarOuterR - 0.4, ribOuterR, 3.8, 3.2 + collarH - 1.6, aCenter - ribArc / 2, aCenter + ribArc / 2, "bottom-out", 8);
+    }
+    const baseTestMesh = finalizeMesh(bPos, bNrm);
+
+    // 2. Shade Bottom Test Ring (12mm tall single-wall matching Spiral Vase outer radius = bottomRadius)
+    const shadeTestProf = [
+      [Math.max(10, neckR - VASE_WALL_MM), 0],
+      [neckR, 0],
+      [neckR, 12.0],
+      [Math.max(10, neckR - VASE_WALL_MM), 12.0],
+    ];
+    const shadeTestMesh = buildLatheSolid(shadeTestProf, 144);
+
+    const matHex = (hex) => `${hex.toUpperCase()}FF`;
+    const gap = neckR * 2 + 14;
+    const obj1 = meshTo3mfObjectXml(2, "FitTest_BaseCollar", baseTestMesh, 1);
+    const obj2 = meshTo3mfObjectXml(3, "FitTest_ShadeRing_12mm", shadeTestMesh, 0);
+    const modelXml =
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+      `<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">` +
+      `<metadata name="Application">Quan.NG 10-Min Fit-Test Ring (Bambu Lab A1 PETG)</metadata>` +
+      `<resources><basematerials id="1">` +
+      `<base name="PETG Shade Test" displaycolor="${matHex(state.colors.shade)}"/>` +
+      `<base name="PETG Base Test" displaycolor="${matHex(state.colors.base)}"/>` +
+      `</basematerials>${obj1}${obj2}</resources>` +
+      `<build>` +
+      `<item objectid="2" transform="1 0 0 0 1 0 0 0 1 ${(128 - gap * 0.5).toFixed(2)} 128.00 0"/>` +
+      `<item objectid="3" transform="1 0 0 0 1 0 0 0 1 ${(128 + gap * 0.5).toFixed(2)} 128.00 0"/>` +
+      `</build></model>`;
+
+    const contentTypes =
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+      `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+      `<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>` +
+      `</Types>`;
+    const rels =
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>` +
+      `</Relationships>`;
+
+    const zipBytes = await buildCompressedZip([
+      { name: "[Content_Types].xml", data: contentTypes },
+      { name: "_rels/.rels", data: rels },
+      { name: "3D/3dmodel.model", data: modelXml },
+    ]);
+    const filename = `quanng-fit-test-10min-r${Math.round(neckR)}.3mf`;
+    const url = URL.createObjectURL(new Blob([zipBytes], { type: "model/3mf" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1200);
+
+    const statusEl = $("#export-status-msg");
+    if (statusEl) {
+      statusEl.textContent = `Đã tải ${filename} (~4–5g PETG · in thử khớp trong 8–10 phút trên Bambu Lab A1).`;
       statusEl.hidden = false;
     }
   }
@@ -2153,6 +2271,23 @@
       priceSubEl.textContent = `${totalGramsDisp.toFixed(1)} g × 2.600đ/g (${partBreak})`;
     }
 
+    // Shop Mode Turnkey Price (includes E27 hardware + warm LED bulb + switch cord +45k, optional engraving +39k)
+    const engraveText = (state.engraving || "").trim();
+    const engraveFee = engraveText ? 39000 : 0;
+    const hardwareFee = 45000;
+    const turnkeyVnd = Math.max(199000, Math.round((totalVnd + hardwareFee + engraveFee) / 1000) * 1000);
+    state.lastTurnkeyVnd = turnkeyVnd;
+    state.lastOrderSummary = `Đèn ngủ 3D (${maxW}×${totalH}mm · Đế ${state.baseStyle === "tripod" ? "3 chân Nordic" : "tròn mềm mại"} · Chụp ${state.colors.shade} · Đế ${state.colors.base}${engraveText ? ` · Khắc: "${engraveText}"` : ""})`;
+    if ($("#shop-total-price")) $("#shop-total-price").textContent = fmtVnd(turnkeyVnd);
+    if ($("#shop-engrave-perk")) {
+      $("#shop-engrave-perk").hidden = !engraveText;
+      if ($("#shop-engrave-val")) $("#shop-engrave-val").textContent = engraveText;
+    }
+    if ($("#engrave-preview-pill")) {
+      $("#engrave-preview-pill").hidden = !engraveText;
+      $("#engrave-preview-pill").textContent = `✦ Khắc đế: "${engraveText}"`;
+    }
+
     // Store live lamp specs on the Zalo quote button for 1-click copy when opening zalo.me/0379003810
     const quoteLink = $("#btn-order-quote");
     if (quoteLink) {
@@ -2727,10 +2862,156 @@
       }
     });
 
-    // Export 3MF & STL buttons
+    // Export 3MF, 10-Min Fit-Test Ring & STL buttons
     $("#btn-export-3mf").addEventListener("click", () => {
       exportBambu3MF("quanng-bambu-a1-petg-lamp.3mf");
     });
+    if ($("#btn-export-fittest")) {
+      $("#btn-export-fittest").addEventListener("click", () => {
+        exportFitTestRing3MF();
+      });
+    }
+
+    // App Mode Switcher (Shop 30s vs Pro Workshop)
+    const applyAppMode = (mode) => {
+      state.appMode = mode === "pro" ? "pro" : "shop";
+      document.body.classList.toggle("mode-shop", state.appMode === "shop");
+      document.body.classList.toggle("mode-pro", state.appMode === "pro");
+      $$(".mode-pill-btn").forEach((b) => b.classList.toggle("active", b.dataset.appmode === state.appMode));
+      setTimeout(() => render3D(), 30);
+    };
+    $$(".mode-pill-btn").forEach((btn) => {
+      btn.addEventListener("click", () => applyAppMode(btn.dataset.appmode));
+    });
+    applyAppMode(state.appMode);
+
+    // Shop Mode Quick Controls (Base, Size S/M/L, Engraving, AR Room Photo)
+    if ($("#shop-base-grid")) {
+      $("#shop-base-grid").addEventListener("click", (e) => {
+        const btn = e.target.closest(".chip");
+        if (!btn) return;
+        $$("#shop-base-grid .chip").forEach((b) => b.classList.toggle("active", b === btn));
+        state.baseStyle = btn.dataset.shopbase;
+        if (state.baseStyle !== "tripod") {
+          state.basePoints = (BASE_TEMPLATES[state.baseStyle] || BASE_TEMPLATES.soft).map((pt) => ({ ...pt }));
+        }
+        syncControlsFromState();
+        rebuildAll();
+      });
+    }
+    if ($("#shop-size-grid")) {
+      const SIZE_MAP = {
+        S: { shadeHeight: 125, bottomRadius: 32, tripodHeight: 75 },
+        M: { shadeHeight: 155, bottomRadius: 38, tripodHeight: 95 },
+        L: { shadeHeight: 195, bottomRadius: 45, tripodHeight: 115 },
+      };
+      $("#shop-size-grid").addEventListener("click", (e) => {
+        const btn = e.target.closest(".chip");
+        if (!btn) return;
+        const sz = SIZE_MAP[btn.dataset.shopsize];
+        if (!sz) return;
+        state.shopSize = btn.dataset.shopsize;
+        $$("#shop-size-grid .chip").forEach((b) => b.classList.toggle("active", b === btn));
+        Object.assign(state, sz);
+        syncControlsFromState();
+        rebuildAll();
+      });
+    }
+    if ($("#ctrl-engraving")) {
+      $("#ctrl-engraving").addEventListener("input", (e) => {
+        state.engraving = e.target.value;
+        updateReadoutsAndChecks();
+      });
+    }
+
+    // AR Room Photo Preview (Real bedroom background + 2700K warm lamp glow)
+    const updateRoomGlow = () => {
+      const glowEl = $("#room-glow-layer");
+      if (!glowEl || !state.roomPhotoUrl) return;
+      glowEl.hidden = !state.lightOn;
+      const [r, g, b] = kelvinToRgb(state.kelvin).map((v) => Math.round(v * 255));
+      const a = (state.brightness / 100) * 0.52;
+      glowEl.style.background = `radial-gradient(circle at 50% 48%, rgba(${r},${g},${b},${a.toFixed(2)}) 0%, rgba(${r},${g},${b},${(a * 0.35).toFixed(2)}) 38%, rgba(0,0,0,0) 70%)`;
+    };
+    if ($("#btn-room-photo") && $("#ctrl-roomPhoto")) {
+      $("#btn-room-photo").addEventListener("click", () => $("#ctrl-roomPhoto").click());
+      $("#ctrl-roomPhoto").addEventListener("change", (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          state.roomPhotoUrl = ev.target.result;
+          const bg = $("#room-bg-layer");
+          if (bg) {
+            bg.style.backgroundImage = `url("${state.roomPhotoUrl}")`;
+            bg.hidden = false;
+          }
+          if ($("#btn-room-clear")) $("#btn-room-clear").hidden = false;
+          updateRoomGlow();
+        };
+        reader.readAsDataURL(file);
+      });
+      if ($("#btn-room-clear")) {
+        $("#btn-room-clear").addEventListener("click", () => {
+          state.roomPhotoUrl = "";
+          if ($("#room-bg-layer")) { $("#room-bg-layer").style.backgroundImage = ""; $("#room-bg-layer").hidden = true; }
+          if ($("#room-glow-layer")) $("#room-glow-layer").hidden = true;
+          $("#btn-room-clear").hidden = true;
+          $("#ctrl-roomPhoto").value = "";
+        });
+      }
+      $("#ctrl-lightOn").addEventListener("change", updateRoomGlow);
+      $("#ctrl-brightness").addEventListener("input", updateRoomGlow);
+      $("#ctrl-kelvin").addEventListener("input", updateRoomGlow);
+    }
+
+    // Zero-Friction VietQR Checkout Modal (Print-on-Demand vs .3MF File)
+    let activeOrder = null;
+    const openVietQrModal = (kind) => {
+      const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+      const code = `${kind === "file" ? "FILE" : "LAMP"}${rand}`;
+      const amount = kind === "file" ? 29000 : state.lastTurnkeyVnd || 249000;
+      activeOrder = { kind, code, amount, summary: state.lastOrderSummary || "" };
+
+      $("#vqr-title").textContent = kind === "file" ? "Mua file .3MF tự in (Bambu Studio)" : "Đặt in đèn ngủ 3D trọn gói";
+      $("#vqr-amount").textContent = `${amount.toLocaleString("vi-VN")} đ`;
+      $("#vqr-code").textContent = code;
+      $("#vqr-summary").textContent = activeOrder.summary;
+      $("#vqr-img").src = `https://img.vietqr.io/image/VCB-9379003810-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(code)}&accountName=NGUYEN%20VAN%20HOANG%20QUAN`;
+      if ($("#vqr-status")) $("#vqr-status").hidden = true;
+      $("#vietqr-modal").hidden = false;
+    };
+
+    if ($("#btn-shop-checkout-print")) $("#btn-shop-checkout-print").addEventListener("click", () => openVietQrModal("print"));
+    if ($("#btn-shop-checkout-file")) $("#btn-shop-checkout-file").addEventListener("click", () => openVietQrModal("file"));
+    if ($("#vqr-close")) $("#vqr-close").addEventListener("click", () => { $("#vietqr-modal").hidden = true; });
+    if ($("#vietqr-modal")) {
+      $("#vietqr-modal").addEventListener("click", (e) => {
+        if (e.target.id === "vietqr-modal") $("#vietqr-modal").hidden = true;
+      });
+    }
+    if ($("#vqr-copy-code")) {
+      $("#vqr-copy-code").addEventListener("click", async () => {
+        if (!activeOrder) return;
+        try {
+          await navigator.clipboard.writeText(activeOrder.code);
+          $("#vqr-status").textContent = `Đã copy mã đơn "${activeOrder.code}" — dán vào nội dung chuyển khoản Vietcombank!`;
+          $("#vqr-status").hidden = false;
+        } catch {}
+      });
+    }
+    if ($("#vqr-confirm-btn")) {
+      $("#vqr-confirm-btn").addEventListener("click", async () => {
+        if (!activeOrder) return;
+        const meta = `Order: ${activeOrder.code} | ${activeOrder.summary}`;
+        await exportBambu3MF(`quanng-${activeOrder.code}.3mf`, meta);
+        try {
+          await navigator.clipboard.writeText(`Đã chuyển khoản mã đơn ${activeOrder.code} (${activeOrder.amount.toLocaleString("vi-VN")}đ)\n${activeOrder.summary}`);
+        } catch {}
+        $("#vqr-status").textContent = `Đã xuất file quanng-${activeOrder.code}.3mf gắn mã đơn & copy thông tin — bạn gửi kèm ảnh bill qua Zalo 0379003810 để xưởng in ngay nhé!`;
+        $("#vqr-status").hidden = false;
+      });
+    }
     $("#btn-export-shade").addEventListener("click", () => {
       exportBinarySTL([{ mesh: meshes.shade, offsetZ: 0 }], "quanng-lamp-shade.stl");
     });

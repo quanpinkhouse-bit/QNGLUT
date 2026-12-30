@@ -851,15 +851,30 @@
     return (c ^ 0xffffffff) >>> 0;
   }
 
-  function buildStoreZip(files) {
+  async function deflateRawBytes(rawBytes) {
+    if (typeof CompressionStream !== "function" || rawBytes.length < 256) {
+      return { bytes: rawBytes, method: 0 };
+    }
+    try {
+      const cs = new CompressionStream("deflate-raw");
+      const stream = new Blob([rawBytes]).stream().pipeThrough(cs);
+      const comp = new Uint8Array(await new Response(stream).arrayBuffer());
+      return comp.length < rawBytes.length ? { bytes: comp, method: 8 } : { bytes: rawBytes, method: 0 };
+    } catch {
+      return { bytes: rawBytes, method: 0 };
+    }
+  }
+
+  async function buildCompressedZip(files) {
     const enc = new TextEncoder();
     const entries = [];
     let offset = 0;
     for (const f of files) {
       const nameBytes = enc.encode(f.name);
-      const dataBytes = typeof f.data === "string" ? enc.encode(f.data) : f.data;
-      entries.push({ nameBytes, dataBytes, crc: crc32(dataBytes), offset });
-      offset += 30 + nameBytes.length + dataBytes.length;
+      const rawBytes = typeof f.data === "string" ? enc.encode(f.data) : f.data;
+      const { bytes: compBytes, method } = await deflateRawBytes(rawBytes);
+      entries.push({ nameBytes, rawLen: rawBytes.length, compBytes, method, crc: crc32(rawBytes), offset });
+      offset += 30 + nameBytes.length + compBytes.length;
     }
     const cdStart = offset;
     let cdLen = 0;
@@ -869,15 +884,17 @@
     let p = 0;
     for (const e of entries) {
       dv.setUint32(p, 0x04034b50, true); dv.setUint16(p + 4, 20, true);
-      dv.setUint32(p + 14, e.crc, true); dv.setUint32(p + 18, e.dataBytes.length, true);
-      dv.setUint32(p + 22, e.dataBytes.length, true); dv.setUint16(p + 26, e.nameBytes.length, true);
+      dv.setUint16(p + 8, e.method, true);
+      dv.setUint32(p + 14, e.crc, true); dv.setUint32(p + 18, e.compBytes.length, true);
+      dv.setUint32(p + 22, e.rawLen, true); dv.setUint16(p + 26, e.nameBytes.length, true);
       p += 30; out.set(e.nameBytes, p); p += e.nameBytes.length;
-      out.set(e.dataBytes, p); p += e.dataBytes.length;
+      out.set(e.compBytes, p); p += e.compBytes.length;
     }
     for (const e of entries) {
       dv.setUint32(p, 0x02014b50, true); dv.setUint16(p + 4, 20, true); dv.setUint16(p + 6, 20, true);
-      dv.setUint32(p + 16, e.crc, true); dv.setUint32(p + 20, e.dataBytes.length, true);
-      dv.setUint32(p + 24, e.dataBytes.length, true); dv.setUint16(p + 28, e.nameBytes.length, true);
+      dv.setUint16(p + 10, e.method, true);
+      dv.setUint32(p + 16, e.crc, true); dv.setUint32(p + 20, e.compBytes.length, true);
+      dv.setUint32(p + 24, e.rawLen, true); dv.setUint16(p + 28, e.nameBytes.length, true);
       dv.setUint32(p + 42, e.offset, true);
       p += 46; out.set(e.nameBytes, p); p += e.nameBytes.length;
     }
@@ -893,9 +910,9 @@
     const verts = [];
     const tris = [];
     const addV = (x, y, z) => {
-      const rx = Math.round(x * 1000) / 1000;
-      const ry = Math.round(y * 1000) / 1000;
-      const rz = Math.round(z * 1000) / 1000;
+      const rx = Math.round(x * 100) / 100;
+      const ry = Math.round(y * 100) / 100;
+      const rz = Math.round(z * 100) / 100;
       const k = `${rx},${ry},${rz}`;
       let idx = vMap.get(k);
       if (idx === undefined) {
@@ -910,13 +927,13 @@
       const v2 = addV(pos[i + 3], pos[i + 4], pos[i + 5]);
       const v3 = addV(pos[i + 6], pos[i + 7], pos[i + 8]);
       if (v1 !== v2 && v2 !== v3 && v1 !== v3) {
-        tris.push(`<triangle v1="${v1}" v2="${v2}" v3="${v3}" pid="1" p1="${matIdx}"/>`);
+        tris.push(`<triangle v1="${v1}" v2="${v2}" v3="${v3}"/>`);
       }
     }
-    return `<object id="${id}" name="${name}" type="model"><mesh><vertices>${verts.join("")}</vertices><triangles>${tris.join("")}</triangles></mesh></object>`;
+    return `<object id="${id}" name="${name}" type="model" pid="1" pindex="${matIdx}"><mesh><vertices>${verts.join("")}</vertices><triangles>${tris.join("")}</triangles></mesh></object>`;
   }
 
-  function exportBambu3MF() {
+  async function exportBambu3MF() {
     const objects = [];
     const items = [];
     const matHex = (hex) => `${hex.toUpperCase()}FF`;
@@ -947,7 +964,7 @@
       `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
       `<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>` +
       `</Relationships>`;
-    const zipBytes = buildStoreZip([
+    const zipBytes = await buildCompressedZip([
       { name: "[Content_Types].xml", data: contentTypes },
       { name: "_rels/.rels", data: rels },
       { name: "3D/3dmodel.model", data: modelXml },

@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self';"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://img.vietqr.io; connect-src 'self' https:; object-src 'none'; base-uri 'self';"
   />
   <title>3D Night Lamp Studio — Quan.NG</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -15,13 +15,13 @@
     href="https://fonts.googleapis.com/css2?family=Audiowide&family=Space+Mono:wght@400;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="night-lamp.css?v=20261225c" />
+  <link rel="stylesheet" href="night-lamp.css?v=20261230b" />
 </head>
-<body>
+<body class="mode-shop">
   <!-- Top Header -->
   <header class="studio-header">
     <div class="header-left">
-      <a href="./index.html" class="back-link">‹ Quay lại LUT Store</a>
+      <a href="./index.html" class="back-link pro-only">‹ Quay lại LUT Store</a>
       <a href="./image-to-3d.html" class="back-link">🖼️ Image to 3D</a>
       <div class="studio-brand">
         <span class="brand-icon" aria-hidden="true">🪔</span>
@@ -30,8 +30,12 @@
     </div>
 
     <div class="header-actions">
-      <button id="btn-randomize" class="hdr-btn" type="button">🎲 Ngẫu nhiên</button>
-      <a href="./index.html" class="hdr-btn hdr-btn-accent">🪙 Quyên góp</a>
+      <div class="mode-switch-pill" role="tablist" aria-label="Chế độ hiển thị">
+        <button id="btn-mode-shop" class="mode-pill-btn active" data-appmode="shop" type="button">🛍️ Đặt nhanh 30s</button>
+        <button id="btn-mode-pro" class="mode-pill-btn" data-appmode="pro" type="button">⚙️ Xưởng / Pro</button>
+      </div>
+      <button id="btn-randomize" class="hdr-btn pro-only" type="button">🎲 Ngẫu nhiên</button>
+      <a href="./index.html" class="hdr-btn hdr-btn-accent pro-only">🪙 Quyên góp</a>
     </div>
   </header>
 
@@ -53,7 +57,38 @@
         </div>
       </div>
 
-      <div class="panel-section">
+      <!-- Customer Quick-Order Controls (Shop Mode: 30s Zero-Friction Flow) -->
+      <div class="panel-section shop-only">
+        <h2 class="panel-title">2. Chọn kiểu đế & Kích thước</h2>
+        <div id="shop-base-grid" class="chip-grid chip-grid-2">
+          <button class="chip active" data-shopbase="soft" type="button">Đế tròn mềm mại</button>
+          <button class="chip" data-shopbase="tripod" type="button">Đế 3 chân Nordic</button>
+        </div>
+        <div class="sub-label" style="margin-top:10px;">Kích thước đèn (Size)</div>
+        <div id="shop-size-grid" class="chip-grid chip-grid-3">
+          <button class="chip" data-shopsize="S" type="button">S · Nhỏ gọn</button>
+          <button class="chip active" data-shopsize="M" type="button">M · Tiêu chuẩn</button>
+          <button class="chip" data-shopsize="L" type="button">L · Lớn nổi bật</button>
+        </div>
+      </div>
+
+      <div class="panel-section shop-only">
+        <h2 class="panel-title">3. Cá nhân hóa & Thử lên phòng bạn</h2>
+        <label class="engrave-field">
+          <span>Khắc tên / Chữ ký lên đế quà tặng (+39.000đ)</span>
+          <input id="ctrl-engraving" type="text" maxlength="24" placeholder="VD: Quan.NG · Tặng em" />
+        </label>
+        <div class="room-ar-box">
+          <input id="ctrl-roomPhoto" type="file" accept="image/*" hidden />
+          <button id="btn-room-photo" class="export-btn" type="button">📷 Thử đặt đèn lên ảnh phòng bạn</button>
+          <button id="btn-room-clear" class="mini-btn" type="button" hidden>✕ Bỏ ảnh phòng</button>
+        </div>
+        <p class="canvas-caption" style="margin-top:6px;">
+          Tải ảnh bàn ngủ thật của bạn — đèn 3D sẽ chiếu quầng sáng ấm 2700K trực tiếp lên không gian phòng!
+        </p>
+      </div>
+
+      <div class="panel-section pro-only">
         <div class="section-row-between">
           <h2 class="panel-title">Biên dạng chụp đèn</h2>
           <div class="mini-btn-group">
@@ -103,7 +138,7 @@
         </div>
       </div>
 
-      <div class="panel-section">
+      <div class="panel-section pro-only">
         <h2 class="panel-title">Họa tiết bề mặt</h2>
         <div id="pattern-grid" class="chip-grid">
           <button class="chip active" data-pattern="pleats" type="button">Xếp ly</button>
@@ -138,7 +173,7 @@
         <canvas id="section-canvas" class="editor-canvas" width="290" height="110"></canvas>
       </div>
 
-      <div class="panel-section">
+      <div class="panel-section pro-only">
         <div class="section-row-between">
           <h2 class="panel-title" style="margin:0;">Đế đèn (Base)</h2>
           <div id="base-curve-btns" class="mini-btn-group">
@@ -205,7 +240,7 @@
         </div>
       </div>
 
-      <div class="panel-section">
+      <div class="panel-section pro-only">
         <div class="section-row-between">
           <h2 class="panel-title" style="margin:0;">Nắp trên (Top cap)</h2>
           <label class="switch-label">
@@ -231,6 +266,9 @@
 
     <!-- Center Panel: 3D WebGL Viewport -->
     <section id="stage-wrap" class="stage-region day">
+      <div id="room-bg-layer" class="room-bg-layer" hidden></div>
+      <div id="room-glow-layer" class="room-glow-layer" hidden></div>
+      <div id="engrave-preview-pill" class="engrave-preview-pill" hidden></div>
       <div class="view-mode-bar" role="tablist">
         <button class="view-tab active" data-view="assembled" type="button">Lắp ráp</button>
         <button class="view-tab" data-view="exploded" type="button">Tách rời</button>
@@ -305,14 +343,45 @@
         </div>
       </div>
 
-      <div class="panel-section">
+      <!-- Shop Mode: Zero-Friction 1-Click Checkout (2 Product Lines) -->
+      <div class="panel-section shop-only">
+        <h2 class="panel-title">Đặt in đèn thành phẩm (Trọn gói)</h2>
+        <div class="shop-price-hero">
+          <div>
+            <div class="shop-price-kicker">Giá trọn gói (đã gồm bộ đèn E27)</div>
+            <div id="shop-total-price" class="shop-price-big">249.000 đ</div>
+          </div>
+          <span class="shop-stock-pill">In Bambu A1 · 24h</span>
+        </div>
+        <ul class="shop-perks">
+          <li>✓ Kèm sẵn đui đèn E27, bóng LED ấm 2700K & dây công tắc</li>
+          <li>✓ Nhựa PETG cao cấp xuyên sáng mịn, không ố vàng</li>
+          <li id="shop-engrave-perk" hidden>✓ Khắc tên/chữ ký riêng lên đế: <strong id="shop-engrave-val"></strong></li>
+        </ul>
+        <div class="export-stack" style="margin-top:10px;">
+          <button id="btn-shop-checkout-print" class="export-btn export-primary" type="button">
+            🛒 Đặt in ngay (Quét VietQR 10 giây)
+          </button>
+          <button id="btn-shop-checkout-file" class="export-btn" type="button">
+            ⬇ Mua file .3MF tự in (29.000 đ · 29 Xu)
+          </button>
+        </div>
+        <p class="export-footnote">
+          Sau khi quét VietQR, hệ thống tạo mã đơn tự động (<code>LAMP-XXXX</code>) và xuất file <code>.3MF</code> gắn sẵn mã đơn cho xưởng in.
+        </p>
+      </div>
+
+      <div class="panel-section pro-only">
         <h2 class="panel-title">Xuất file in Bambu Lab A1 (PETG)</h2>
         <p class="panel-desc">
-          Lưới mịn độ phân giải cao, khe hở <strong>0.35 mm</strong> chuẩn nhựa <strong>PETG</strong>, xoay sẵn trục Z và xếp gọn trên bàn in <strong>Bambu Lab A1 (256 × 256 mm)</strong>.
+          Lưới mịn nén <strong>DEFLATE</strong> (~1.1 MB), khe hở chuẩn <strong>Spiral Vase PETG</strong>, xếp sẵn trên bàn in <strong>Bambu Lab A1 (256 × 256 mm)</strong>.
         </p>
         <div class="export-stack">
           <button id="btn-export-3mf" class="export-btn export-primary" type="button">
             ⬇ Tải file 3MF Đa Màu (Bambu Studio)
+          </button>
+          <button id="btn-export-fittest" class="export-btn" type="button" style="border-color:rgba(232,106,23,0.55);color:var(--accent);">
+            🧪 Tải vòng test khớp 10 phút (~4g PETG)
           </button>
           <button id="btn-export-shade" class="export-btn" type="button">
             ⬇ Tải STL Chụp đèn (Shade · Siêu mịn)
@@ -343,7 +412,7 @@
         <p id="export-status-msg" class="export-status-msg" hidden></p>
       </div>
 
-      <div class="panel-section">
+      <div class="panel-section pro-only">
         <h2 class="panel-title">Kiểm tra in Bambu Lab A1 (PETG)</h2>
         <ul id="print-checks-list" class="checks-list"></ul>
         <div class="petg-guide-box">
@@ -354,7 +423,7 @@
         </div>
       </div>
 
-      <div class="panel-section">
+      <div class="panel-section pro-only">
         <h2 class="panel-title">Thông số kỹ thuật (PETG)</h2>
         <table class="specs-table">
           <thead>
@@ -378,6 +447,40 @@
     </aside>
   </main>
 
-  <script src="night-lamp.js?v=20261225c"></script>
+  <!-- Zero-Friction VietQR Checkout Modal -->
+  <div id="vietqr-modal" class="vqr-backdrop" hidden>
+    <div class="vqr-card" role="dialog" aria-modal="true" aria-labelledby="vqr-title">
+      <div class="vqr-head">
+        <div>
+          <div class="vqr-kicker">THANH TOÁN 1 CHẠM · VIETQR TỰ ĐỘNG</div>
+          <h3 id="vqr-title" class="vqr-title">Đặt in đèn ngủ 3D</h3>
+        </div>
+        <button id="vqr-close" class="vqr-close" type="button" aria-label="Đóng">✕</button>
+      </div>
+      <div class="vqr-body">
+        <div class="vqr-qr-wrap">
+          <img id="vqr-img" src="" alt="Mã VietQR Vietcombank" />
+        </div>
+        <div class="vqr-info">
+          <div class="vqr-row"><span>Ngân hàng:</span><strong>Vietcombank (VCB)</strong></div>
+          <div class="vqr-row"><span>Số tài khoản:</span><strong>9379003810</strong></div>
+          <div class="vqr-row"><span>Chủ tài khoản:</span><strong>NGUYEN VAN HOANG QUAN</strong></div>
+          <div class="vqr-row"><span>Số tiền:</span><strong id="vqr-amount" style="color:var(--accent);">249.000 đ</strong></div>
+          <div class="vqr-row"><span>Nội dung CK (Mã đơn):</span><strong id="vqr-code">LAMP0000</strong></div>
+          <div id="vqr-summary" class="vqr-summary"></div>
+          <div class="vqr-actions">
+            <button id="vqr-copy-code" class="export-btn" type="button">📋 Copy nội dung chuyển khoản</button>
+            <button id="vqr-confirm-btn" class="export-btn export-primary" type="button">✓ Tôi đã chuyển khoản · Tải .3MF gắn mã đơn</button>
+            <a id="vqr-zalo-btn" class="quote-btn" href="https://zalo.me/0379003810" target="_blank" rel="noopener noreferrer">
+              💬 Gửi xác nhận nhanh qua Zalo 0379003810
+            </a>
+          </div>
+          <p id="vqr-status" class="export-status-msg" hidden></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="night-lamp.js?v=20261230b"></script>
 </body>
 </html>
